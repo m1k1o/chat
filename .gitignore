@@ -2,3 +2,4 @@
 .ansible
 
 node_modules
+.env

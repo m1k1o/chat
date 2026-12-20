@@ -1,28 +1,35 @@
-FROM node:20-bookworm-slim
+# syntax=docker/dockerfile:1
 
 #
-# install packages
-RUN apt-get update \
-    && apt-get install -y curl \
-    && rm -rf /var/lib/apt/lists/*
-
+# Install production dependencies
 #
-# create app directory
+FROM oven/bun:1-alpine AS build
+
 WORKDIR /usr/src/app
 
-#
-# install app dependencies
-COPY package*.json ./
-RUN npm install
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile --production
 
 #
-# copy app
-COPY . .
+# Runtime image
+#
+FROM oven/bun:1-alpine
 
-ENV MAX_HTTP_BUFFER_SIZE_MB=1
+WORKDIR /usr/src/app
 
-ENTRYPOINT [ "node", "server.js" ]
+ENV NODE_ENV=production \
+    MAX_HTTP_BUFFER_SIZE_MB=1 \
+    PORT=80
+
+COPY --from=build /usr/src/app/node_modules ./node_modules
+COPY server.ts LICENSE ./
+COPY html ./html
 
 EXPOSE 80
-CMD [ "80" ]
 
+# The bun image does not ship curl, so the health check uses bun itself.
+HEALTHCHECK --interval=60s --timeout=10s --start-period=5s --retries=10 \
+    CMD bun -e "fetch('http://127.0.0.1:' + (process.env.PORT || 80)).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+
+# Runs as root (like the previous node based image), so binding port 80 works.
+CMD ["bun", "server.ts"]

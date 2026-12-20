@@ -11,8 +11,30 @@ env:
   IMAGE_NAME: m1k1o/chat
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      -
+        name: Checkout
+        uses: actions/checkout@v7
+      -
+        name: Setup bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      -
+        name: Install dependencies
+        run: bun install --frozen-lockfile
+      -
+        name: Typecheck
+        run: bun run typecheck
+      -
+        name: Test
+        run: bun test
+
   build:
     runs-on: ubuntu-latest
+    needs: test
     #
     # do not run on forks
     #
@@ -20,20 +42,20 @@ jobs:
     steps:
       -
         name: Checkout
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
       -
         name: Set up QEMU
-        uses: docker/setup-qemu-action@v1
+        uses: docker/setup-qemu-action@v4
       -
         name: Set up Docker Buildx
         id: buildx
-        uses: docker/setup-buildx-action@v1
+        uses: docker/setup-buildx-action@v4
       -
         name: Available platforms
         run: echo ${{ steps.buildx.outputs.platforms }}
       - 
         name: Extract metadata (tags, labels) for Docker
-        uses: docker/metadata-action@v3
+        uses: docker/metadata-action@v6
         id: meta
         with:
           images: ${{ env.IMAGE_NAME }}
@@ -44,15 +66,16 @@ jobs:
             type=semver,pattern={{major}}
       - 
         name: Log in to the Container registry
-        uses: docker/login-action@v1
+        uses: docker/login-action@v4
         with:
           username: ${{ github.actor }}
           password: ${{ secrets.DOCKER_TOKEN }}
       - 
         name: Build and push
-        uses: docker/build-push-action@v2
+        uses: docker/build-push-action@v7
         with:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          # the bun runtime images are published for amd64 and arm64 only
+          platforms: linux/amd64,linux/arm64
           push: true

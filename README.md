@@ -1,6 +1,6 @@
 # chat
 
-Simple plug & play real-time JavaScript chat implemented using Socket.io.
+Simple plug & play real-time TypeScript chat implemented using Socket.io and running on [Bun](https://bun.com).
 
 Where simplicity meets usability:
 
@@ -33,30 +33,44 @@ services:
       - 80:80
     environment:
       CACHE_SIZE: 50 # optional: message count stored. Defaults to zero.
-    healthcheck:
-      interval: 60s
-      retries: 10
-      test: ["CMD", "curl", "http://localhost"]
-      start_period: 5s
-      timeout: 10s
  ```
 
-## Cache
+The image ships with a built-in `HEALTHCHECK`, no extra tooling is required.
 
-`CACHE_SIZE` is optional and determines the number of messages stored on the server. When new users join (or reconnect), that cache is sent to give a brief history. This defaults to zero, but can be set as an environment variable.
+## Configuration
 
-If you're not running in a docker container, you can make a `.env` file in the project root with `CACHE_SIZE=50` in.
+All of these are optional:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `CACHE_SIZE` | `0` | Number of recent messages stored on the server. |
+| `MAX_HTTP_BUFFER_SIZE_MB` | `1` | Maximum socket.io message size in megabytes. |
+| `PORT` | `8090` | Port the server listens on (ignored when a port argument is passed). |
+
+### Cache
+
+`CACHE_SIZE` determines the number of messages stored on the server. When new users join (or reconnect), that cache is sent to give a brief history. This defaults to zero, but can be set as an environment variable.
+
+If you're not running in a docker container, you can make a `.env` file in the project root with `CACHE_SIZE=50` in - Bun loads `.env` files automatically.
 
 Note: This cache will be text or images so be mindful not to set it too high as it could be n images sent to every new user.
 
 ## How to install
 
-Requirements: `nodejs`, `npm`
+Requirements: [bun](https://bun.com) >= 1
 
 1. Clone this repository.
 	- `git clone https://github.com/m1k1o/chat .`
 2. Install server dependencies.
-	- `npm install`
-3. Run server (default port is `80`).
-	- `npm start [custom_port]`
+	- `bun install`
+3. Run server (default port is `8090`).
+	- `bun start [custom_port]`
 4. Done, visit your chat in browser.
+
+## Development
+
+The server is written in TypeScript and runs natively on Bun - no build step is needed.
+
+- `bun run dev` - run with hot reload.
+- `bun run typecheck` - type-check with `tsc`.
+- `bun test` - run the end-to-end test suite.

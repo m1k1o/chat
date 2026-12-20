@@ -1,0 +1,11 @@
+.git
+.github
+.vscode
+.ansible
+
+node_modules
+test
+screenshot.png
+README.md
+Dockerfile
+.dockerignore
