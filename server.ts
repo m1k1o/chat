@@ -8,7 +8,14 @@
  */
 import { join, sep } from "node:path";
 import type { ServerWebSocket } from "bun";
-import { renderChatPage, renderLoginPage, type ChatMessage } from "./render.ts";
+import {
+	renderChatPage,
+	renderLoginPage,
+	renderMessage,
+	renderTyping,
+	renderUsers,
+	type ChatMessage,
+} from "./render.ts";
 
 //
 // Configuration
@@ -31,6 +38,9 @@ const MAX_BODY_SIZE = MAX_HTTP_BUFFER_SIZE_IN_MB * 1024 * 1024;
 // default cache size to zero. override in environment
 const CACHE_SIZE = parseInt(process.env.CACHE_SIZE ?? "0", 10) || 0;
 
+// how long the typing indicator stays on after the last "typing: true"
+const TYPING_TIMEOUT_MS = parseInt(process.env.TYPING_TIMEOUT_MS ?? "5000", 10) || 5000;
+
 /** Strip HTML tags from a nick before logging it. */
 const stripTags = (value: string): string => value.replace(/(<([^>]+)>)/gi, "");
 
@@ -44,9 +54,44 @@ const users: string[] = [];
 const messageCache: ChatMessage[] = [];
 let messageId = 1;
 
+/** Every authorized WebSocket, keyed by identity in `data.nick`. */
+const sockets = new Set<ServerWebSocket<WsData>>();
+
+/** Currently shown typing indicators, keyed by nick; value is the auto-clear timer. */
+const typingTimers = new Map<string, Timer>();
+
 /** Data attached to every upgraded WebSocket in `data`. */
 interface WsData {
 	nick: string | null;
+}
+
+function send(ws: ServerWebSocket<WsData>, envelope: unknown): void {
+	ws.send(JSON.stringify(envelope));
+}
+
+/** Send a JSON envelope to every socket except those owned by `exceptNick`. */
+function broadcast(envelope: unknown, exceptNick?: string | null): void {
+	const data = JSON.stringify(envelope);
+	for (const ws of sockets) {
+		if (exceptNick !== undefined && ws.data.nick === exceptNick) continue;
+		ws.send(data);
+	}
+}
+
+function broadcastUsers(): void {
+	broadcast({ t: "users", html: renderUsers(users) });
+}
+
+function broadcastTyping(exceptNick?: string | null): void {
+	broadcast({ t: "typing", html: renderTyping([...typingTimers.keys()]) }, exceptNick);
+}
+
+function clearTyping(nick: string): void {
+	const timer = typingTimers.get(nick);
+	if (timer !== undefined) {
+		clearTimeout(timer);
+		typingTimers.delete(nick);
+	}
 }
 
 /** Read the URL-encoded `nick` cookie, or null. */
@@ -131,17 +176,22 @@ async function handleLogin(req: Request): Promise<Response> {
 		});
 	}
 
-	// If is already in
+	// If is already in with an active connection
 	if (users.includes(nick)) {
-		return new Response(renderLoginPage({ nick: rawNick, error: "This nick is already in chat." }), {
-			status: 200,
-			headers: HTML_HEADERS,
-		});
+		const hasActiveSocket = [...sockets].some((ws) => ws.data.nick === nick);
+		if (hasActiveSocket) {
+			return new Response(
+				renderLoginPage({ nick: rawNick, error: "This nick is already in chat." }),
+				{ status: 200, headers: HTML_HEADERS }
+			);
+		}
+		// Stale record without sockets (e.g. the server kept the nick from a
+		// previous login): replace it and allow logging in again.
+	} else {
+		users.push(nick);
+		console.log("User %s joined.", stripTags(nick));
+		broadcastUsers();
 	}
-
-	// Save nick
-	users.push(nick);
-	console.log("User %s joined.", stripTags(nick));
 
 	return new Response(renderChatPage(nick), {
 		status: 200,
@@ -188,8 +238,79 @@ Bun.serve<WsData>({
 	},
 
 	websocket: {
-		open(_ws: ServerWebSocket<WsData>) {
-			// Filled in Task 3.
+		open(ws: ServerWebSocket<WsData>) {
+			const nick = ws.data.nick;
+
+			// Only logged-in nicks with a live record are allowed in.
+			if (nick === null || !users.includes(nick)) {
+				ws.close(4401, "unauthorized");
+				return;
+			}
+
+			sockets.add(ws);
+
+			// Tell this user who is already in...
+			send(ws, { t: "users", html: renderUsers(users) });
+
+			// ...and send the message cache.
+			console.log("Going to send cache to %s", stripTags(nick));
+			send(ws, { t: "history", html: messageCache.map(renderMessage).join("") });
+		},
+
+		message(ws: ServerWebSocket<WsData>, raw: string | Buffer) {
+			let parsed: { t?: string; status?: boolean };
+			try {
+				parsed = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw));
+			} catch {
+				return; // ignore broken frames
+			}
+
+			if (parsed.t !== "typing") return;
+
+			const nick = ws.data.nick;
+			if (nick === null) return;
+
+			if (parsed.status === true) {
+				// (Re)start the auto-clear timer for this nick.
+				clearTyping(nick);
+				typingTimers.set(
+					nick,
+					setTimeout(() => {
+						typingTimers.delete(nick);
+						// The typing nick never sees his own indicator, not
+						// even the auto-clear broadcast.
+						broadcastTyping(nick);
+					}, TYPING_TIMEOUT_MS)
+				);
+				console.log("%s is typing.", stripTags(nick));
+			} else {
+				clearTyping(nick);
+			}
+
+			// Everyone except the sender.
+			broadcastTyping(nick);
+		},
+
+		close(ws: ServerWebSocket<WsData>) {
+			sockets.delete(ws);
+
+			const nick = ws.data.nick;
+			if (nick === null) return;
+
+			console.log("Got disconnect!");
+
+			// Multi-tab: the record and the typing indicator die with the last socket.
+			const stillOpen = [...sockets].some((other) => other.data.nick === nick);
+			if (stillOpen) return;
+
+			const index = users.indexOf(nick);
+			if (index !== -1) users.splice(index, 1);
+
+			clearTyping(nick);
+			broadcastTyping();
+			broadcastUsers();
+
+			console.log("User %s left.", stripTags(nick));
 		},
 	},
 });

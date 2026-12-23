@@ -16,7 +16,9 @@ let serverProcess: Subprocess | undefined;
 
 function startServer(): Subprocess {
 	return Bun.spawn({
-		cmd: ["bun", "server.ts", String(PORT)],
+		// process.execPath is the real bun binary; spawning "bun" by name can
+		// hit an npm shim on Windows and orphan the server on kill().
+		cmd: [process.execPath, "server.ts", String(PORT)],
 		cwd: resolve(import.meta.dirname, ".."),
 		env: {
 			...process.env,
@@ -43,20 +45,89 @@ async function waitForServer(timeoutMs = 15_000): Promise<void> {
 	throw new Error("Server did not start in time.");
 }
 
-/** Log in via POST /login and return the raw cookie pair ("nick=alice"). */
-async function login(nick: string): Promise<string> {
-	const res = await fetch(BASE_URL + "/login", {
+function postLogin(nick: string): Promise<Response> {
+	return fetch(BASE_URL + "/login", {
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
 		body: new URLSearchParams({ nick }),
 	});
-	const setCookie = res.headers.get("set-cookie");
-	if (!setCookie) throw new Error(`POST /login "${nick}" did not set a cookie.`);
-	return setCookie.split(";")[0];
+}
+
+/** Log in via POST /login and return the raw cookie pair ("nick=alice"). */
+async function login(nick: string): Promise<string> {
+	// The server may not have processed a previous socket close yet (the
+	// client sees the close frame first), so retry briefly.
+	const deadline = Date.now() + 2_000;
+	for (;;) {
+		const res = await postLogin(nick);
+		const setCookie = res.headers.get("set-cookie");
+		if (setCookie) return setCookie.split(";")[0];
+
+		if (Date.now() >= deadline) {
+			const body = await res.text();
+			throw new Error(
+				`POST /login "${nick}" did not set a cookie: ${res.status} ${body.slice(0, 200)}`
+			);
+		}
+		await Bun.sleep(50);
+	}
 }
 
 function cookieHeader(nick: string): string {
 	return `nick=${encodeURIComponent(nick)}`;
+}
+
+/** A server->client JSON envelope (Task 3/4 shapes). */
+interface Envelope {
+	t: string;
+	html?: string;
+	f?: string;
+	text?: string;
+	id?: string;
+}
+
+/** A native WebSocket client that logs every envelope and waits for types. */
+function wsClient(cookie: string | null) {
+	const url = `ws://127.0.0.1:${PORT}/ws`;
+	// Bun's WebSocket accepts `headers` (Bun extension); double-cast for tsc.
+	const ws =
+		cookie === null
+			? new WebSocket(url)
+			: new WebSocket(
+					url,
+					{ headers: { cookie } } as unknown as ConstructorParameters<typeof WebSocket>[1]
+				);
+
+	const log: Envelope[] = [];
+	const closed = new Promise<number>((resolve) => {
+		ws.onclose = (event) => resolve(event.code);
+	});
+	ws.onmessage = (event) => {
+		try {
+			log.push(JSON.parse(String(event.data)) as Envelope);
+		} catch {
+			// ignore broken frames
+		}
+	};
+
+	return {
+		ws,
+		log,
+		closed,
+		send(payload: unknown): void {
+			ws.send(JSON.stringify(payload));
+		},
+		async waitFor(type: string, from = 0, timeoutMs = 5_000) {
+			const deadline = Date.now() + timeoutMs;
+			while (Date.now() < deadline) {
+				for (let i = from; i < log.length; i++) {
+					if (log[i].t === type) return { envelope: log[i], index: i };
+				}
+				await Bun.sleep(20);
+			}
+			throw new Error(`Timeout waiting for "${type}" after index ${from}.`);
+		},
+	};
 }
 
 beforeAll(async () => {
@@ -64,8 +135,9 @@ beforeAll(async () => {
 	await waitForServer();
 });
 
-afterAll(() => {
+afterAll(async () => {
 	serverProcess?.kill();
+	await serverProcess?.exited;
 });
 
 describe("static files", () => {
@@ -112,6 +184,8 @@ describe("static files", () => {
 	});
 });
 
+let aliceCookie = "";
+
 describe("login", () => {
 	test("anonymous root shows only the login form", async () => {
 		const res = await fetch(BASE_URL + "/");
@@ -148,23 +222,134 @@ describe("login", () => {
 		expect(setCookie).toContain("nick=alice");
 		expect(setCookie).toContain("HttpOnly");
 		expect(setCookie).toContain("SameSite=Lax");
-	});
 
-	test("rejects a nick that is already in chat", async () => {
-		const res = await fetch(BASE_URL + "/login", {
-			method: "POST",
-			headers: { "Content-Type": "application/x-www-form-urlencoded" },
-			body: new URLSearchParams({ nick: " alice " }),
-		});
-		expect(res.status).toBe(200);
-		expect(await res.text()).toContain("This nick is already in chat.");
+		aliceCookie = setCookie.split(";")[0];
 	});
 
 	test("root with a cookie shows the chat page", async () => {
-		const res = await fetch(BASE_URL + "/", { headers: { cookie: cookieHeader("alice") } });
+		const res = await fetch(BASE_URL + "/", { headers: { cookie: aliceCookie } });
 		expect(res.status).toBe(200);
 		const html = await res.text();
 		expect(html).toContain('data-nick="alice"');
 		expect(html).toContain('hx-post="/send"');
+	});
+});
+
+describe("websocket", () => {
+	let alice: ReturnType<typeof wsClient>;
+
+	test("rejects a socket without a cookie", async () => {
+		const anon = wsClient(null);
+		expect(await anon.closed).toBe(4401);
+	});
+
+	test("rejects a socket with an unknown nick", async () => {
+		const ghost = wsClient(cookieHeader("ghost"));
+		expect(await ghost.closed).toBe(4401);
+	});
+
+	test("alice gets the users list and an empty history on connect", async () => {
+		alice = wsClient(aliceCookie);
+
+		const users = await alice.waitFor("users");
+		expect(users.envelope.html).toContain("alice");
+
+		const history = await alice.waitFor("history");
+		expect(history.envelope.html).toBe("");
+	});
+
+	test("rejects login for a nick with an active socket", async () => {
+		// alice's socket is open now, so the nick is taken
+		const res = await postLogin(" alice ");
+		expect(res.status).toBe(200);
+		expect(await res.text()).toContain("This nick is already in chat.");
+	});
+
+	test("broadcasts users when bob joins and leaves", async () => {
+		const usersBefore = (await alice.waitFor("users")).index;
+
+		const bobCookie = await login("bob");
+		const bob = wsClient(bobCookie);
+		await bob.waitFor("users");
+
+		const joined = await alice.waitFor("users", usersBefore + 1);
+		expect(joined.envelope.html).toContain("bob");
+
+		bob.ws.close();
+		await bob.closed;
+
+		const left = await alice.waitFor("users", joined.index + 1);
+		expect(left.envelope.html).not.toContain("bob");
+
+		// the nick is free again: re-login succeeds
+		const res = await postLogin("bob");
+		expect(res.status).toBe(200);
+		expect(res.headers.get("set-cookie")).toContain("nick=bob");
+	});
+
+	test("broadcasts typing to everyone but the sender", async () => {
+		const bob = wsClient(await login("bob"));
+		await bob.waitFor("users");
+
+		const aliceMark = alice.log.length;
+
+		alice.send({ t: "typing", status: true });
+
+		const typing = await bob.waitFor("typing");
+		expect(typing.envelope.html).toContain("alice");
+
+		// the sender never receives his own typing indicator (note: bob's
+		// leave broadcast in the previous test is a legitimate typing frame,
+		// so only the window after our send counts)
+		await Bun.sleep(350);
+		expect(alice.log.slice(aliceMark).some((e) => e.t === "typing")).toBe(false);
+
+		// stopping typing clears the indicator
+		alice.send({ t: "typing", status: false });
+		const stopped = await bob.waitFor("typing", typing.index + 1);
+		expect(stopped.envelope.html).not.toContain("alice");
+
+		bob.ws.close();
+		await bob.closed;
+	});
+
+	test("clears the typing indicator after the timeout", async () => {
+		const bob = wsClient(await login("bob"));
+		await bob.waitFor("users");
+
+		alice.send({ t: "typing", status: true });
+		await bob.waitFor("typing"); // indicator appeared (TYPING_TIMEOUT_MS is 300 here)
+
+		// wait for the auto-clear broadcast
+		const deadline = Date.now() + 3_000;
+		let last: Envelope | undefined;
+		while (Date.now() < deadline) {
+			const typings = bob.log.filter((e) => e.t === "typing");
+			last = typings[typings.length - 1];
+			if (last && last.html === "") break;
+			await Bun.sleep(50);
+		}
+		expect(last?.html).toBe("");
+
+		bob.ws.close();
+		await bob.closed;
+	});
+
+	test("clears the typing indicator when the user leaves", async () => {
+		const bob = wsClient(await login("bob"));
+		await bob.waitFor("users");
+
+		// bob's leave in a previous test broadcast an empty typing frame;
+		// only frames after this mark belong to the current episode
+		const aliceMark = alice.log.length;
+		bob.send({ t: "typing", status: true });
+		const typing = await alice.waitFor("typing", aliceMark);
+		expect(typing.envelope.html).toContain("bob");
+
+		bob.ws.close();
+		await bob.closed;
+
+		const after = await alice.waitFor("typing", typing.index + 1);
+		expect(after.envelope.html).not.toContain("bob");
 	});
 });
