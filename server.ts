@@ -15,6 +15,7 @@ import {
 	renderTyping,
 	renderUsers,
 	type ChatMessage,
+	type MessagePayload,
 } from "./render.ts";
 
 //
@@ -213,16 +214,40 @@ async function handleSend(req: Request): Promise<Response> {
 		return new Response("Unauthorized", { status: 401 });
 	}
 
-	// Multipart file uploads land here in Task 5.
-	const data = await req.formData();
-	const text = typeof data.get("text") === "string" ? (data.get("text") as string).trim() : "";
-	if (text === "") {
-		return new Response("Bad Request", { status: 400 });
+	const contentType = req.headers.get("content-type") ?? "";
+	let payload: MessagePayload;
+
+	if (contentType.startsWith("multipart/form-data")) {
+		// Early rejection before buffering the body at all.
+		const declared = Number(req.headers.get("content-length") ?? "0");
+		if (declared > MAX_BODY_SIZE) {
+			return new Response("Payload Too Large", { status: 413 });
+		}
+
+		const form = await req.formData();
+		const file = form.get("file");
+		if (!(file instanceof File)) {
+			return new Response("Bad Request", { status: 400 });
+		}
+		if (file.size > MAX_BODY_SIZE) {
+			return new Response("Payload Too Large", { status: 413 });
+		}
+
+		// Files never touch the disk: they ride along as data URLs.
+		const base64 = Buffer.from(await file.arrayBuffer()).toString("base64");
+		payload = { type: file.type, name: file.name, url: `data:${file.type};base64,${base64}` };
+	} else {
+		const data = await req.formData();
+		const text = typeof data.get("text") === "string" ? (data.get("text") as string).trim() : "";
+		if (text === "") {
+			return new Response("Bad Request", { status: 400 });
+		}
+		payload = { text };
 	}
 
 	const message: ChatMessage = {
 		f: nick,
-		m: { text },
+		m: payload,
 		id: `msg_${messageId++}`,
 	};
 
@@ -234,7 +259,7 @@ async function handleSend(req: Request): Promise<Response> {
 	const html = renderMessage(message);
 
 	// Everyone gets it over WebSocket; the sender deduplicates by data-id.
-	broadcast({ t: "msg", f: nick, text, id: message.id, html });
+	broadcast({ t: "msg", f: nick, text: payload.text, id: message.id, html });
 
 	console.log("User %s sent message.", stripTags(nick));
 

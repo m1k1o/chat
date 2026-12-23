@@ -442,3 +442,71 @@ describe("send text", () => {
 		await carol.closed;
 	});
 });
+
+describe("file upload", () => {
+	let bob: ReturnType<typeof wsClient>;
+
+	// A minimal 8-byte PNG signature — contents don't matter for the server.
+	const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+	function postFile(file: File, cookie: string = aliceCookie): Promise<Response> {
+		const form = new FormData();
+		form.set("file", file);
+		return fetch(BASE_URL + "/send", {
+			method: "POST",
+			headers: { cookie },
+			body: form,
+		});
+	}
+
+	test("uploads an image and broadcasts it", async () => {
+		bob = wsClient(await login("bob"));
+		await bob.waitFor("users");
+
+		const res = await postFile(new File([pngBytes], "pic.png", { type: "image/png" }));
+		expect(res.status).toBe(200);
+
+		const html = await res.text();
+		expect(html).toContain("<img");
+		expect(html).toContain("data:image/png;base64,");
+
+		const msg = await bob.waitFor("msg");
+		expect(msg.envelope.f).toBe("alice");
+		expect(msg.envelope.html).toBe(html);
+		expect(msg.envelope.html).toContain("<img");
+	});
+
+	test("rejects files over the limit and stays alive", async () => {
+		const bobMark = bob.log.length;
+		// The test server runs with MAX_HTTP_BUFFER_SIZE_MB=1.
+		const big = new File([new Uint8Array(1.5 * 1024 * 1024)], "big.png", { type: "image/png" });
+
+		const res = await postFile(big);
+		expect(res.status).toBe(413);
+
+		// The server is still alive and serving.
+		expect((await fetch(BASE_URL + "/")).status).toBe(200);
+
+		await Bun.sleep(300);
+		expect(bob.log.slice(bobMark).some((e) => e.t === "msg")).toBe(false);
+	});
+
+	test("puts uploaded files into the history cache", async () => {
+		const carol = wsClient(await login("carol"));
+		const history = await carol.waitFor("history");
+		expect(history.envelope.html).toContain("<img");
+
+		carol.ws.close();
+		await carol.closed;
+	});
+
+	test("renders audio uploads with a player", async () => {
+		const audio = new File([new Uint8Array([1, 2, 3])], "sound.ogg", { type: "audio/ogg" });
+		const res = await postFile(audio);
+		expect(res.status).toBe(200);
+		expect(await res.text()).toContain("<audio controls");
+
+		bob.ws.close();
+		await bob.closed;
+	});
+});
