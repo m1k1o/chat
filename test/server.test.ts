@@ -1,11 +1,11 @@
 /**
- * End-to-end smoke tests: boots the real server with Bun and exercises
- * both the static file serving and the full socket.io chat protocol.
+ * End-to-end tests: boots the real server (Bun.serve) and exercises
+ * static files, login over htmx-style POST and (later tasks) the native
+ * WebSocket protocol.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import type { Subprocess } from "bun";
-import { io, type Socket } from "socket.io-client";
 
 const PORT = 8971;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
@@ -18,7 +18,12 @@ function startServer(): Subprocess {
 	return Bun.spawn({
 		cmd: ["bun", "server.ts", String(PORT)],
 		cwd: resolve(import.meta.dirname, ".."),
-		env: { ...process.env, CACHE_SIZE: String(CACHE_SIZE) },
+		env: {
+			...process.env,
+			CACHE_SIZE: String(CACHE_SIZE),
+			MAX_HTTP_BUFFER_SIZE_MB: "1",
+			TYPING_TIMEOUT_MS: "300",
+		},
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -29,7 +34,7 @@ async function waitForServer(timeoutMs = 15_000): Promise<void> {
 	while (Date.now() < deadline) {
 		try {
 			const res = await fetch(BASE_URL + "/");
-			if (res.ok) return;
+			if (res.status > 0) return;
 		} catch {
 			// not up yet
 		}
@@ -38,45 +43,20 @@ async function waitForServer(timeoutMs = 15_000): Promise<void> {
 	throw new Error("Server did not start in time.");
 }
 
-function connect(): Socket {
-	return io(BASE_URL, {
-		forceNew: true,
-		reconnection: false,
-		transports: ["websocket"],
+/** Log in via POST /login and return the raw cookie pair ("nick=alice"). */
+async function login(nick: string): Promise<string> {
+	const res = await fetch(BASE_URL + "/login", {
+		method: "POST",
+		headers: { "Content-Type": "application/x-www-form-urlencoded" },
+		body: new URLSearchParams({ nick }),
 	});
+	const setCookie = res.headers.get("set-cookie");
+	if (!setCookie) throw new Error(`POST /login "${nick}" did not set a cookie.`);
+	return setCookie.split(";")[0];
 }
 
-function once<T>(socket: Socket, event: string, timeoutMs = 5_000): Promise<T> {
-	return new Promise<T>((resolve, reject) => {
-		const timer = setTimeout(() => reject(new Error(`Timeout waiting for "${event}".`)), timeoutMs);
-		socket.once(event, (data: T) => {
-			clearTimeout(timer);
-			resolve(data);
-		});
-	});
-}
-
-interface ChatMessage {
-	f: string;
-	m: { text?: string; type?: string; name?: string; url?: string };
-	id: string;
-}
-
-let sentMessages = 0;
-
-function sendMessage(socket: Socket, text: string): Promise<ChatMessage> {
-	const received = once<ChatMessage>(socket, "new-msg");
-	socket.emit("send-msg", { m: { text } });
-	sentMessages++;
-	return received;
-}
-
-const sockets: Socket[] = [];
-
-function trackedConnect(): Socket {
-	const socket = connect();
-	sockets.push(socket);
-	return socket;
+function cookieHeader(nick: string): string {
+	return `nick=${encodeURIComponent(nick)}`;
 }
 
 beforeAll(async () => {
@@ -85,12 +65,11 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-	for (const socket of sockets) socket.close();
 	serverProcess?.kill();
 });
 
 describe("static files", () => {
-	test("serves index.html on root", async () => {
+	test("serves the chat page on root", async () => {
 		const res = await fetch(BASE_URL + "/");
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-type")).toContain("text/html");
@@ -115,7 +94,7 @@ describe("static files", () => {
 	});
 
 	test("answers HEAD requests without a body", async () => {
-		const res = await fetch(BASE_URL + "/", { method: "HEAD" });
+		const res = await fetch(BASE_URL + "/static/scripts/chat.js", { method: "HEAD" });
 		expect(res.status).toBe(200);
 		expect((await res.text()).length).toBe(0);
 	});
@@ -133,110 +112,59 @@ describe("static files", () => {
 	});
 });
 
-describe("chat protocol", () => {
-	let alice: Socket;
-	let bob: Socket;
-
-	test("login returns the user list and an empty cache", async () => {
-		alice = trackedConnect();
-
-		const started = once<{ users: string[] }>(alice, "start");
-		const previous = once<{ msgs: ChatMessage[] }>(alice, "previous-msg");
-		alice.emit("login", { nick: "alice" });
-
-		expect((await started).users).toEqual(["alice"]);
-		expect((await previous).msgs).toEqual([]);
+describe("login", () => {
+	test("anonymous root shows only the login form", async () => {
+		const res = await fetch(BASE_URL + "/");
+		expect(res.status).toBe(200);
+		const html = await res.text();
+		expect(html).toContain('hx-post="/login"');
+		expect(html).not.toContain('hx-post="/send"');
 	});
 
-	test("rejects empty and duplicated nicks", async () => {
-		const intruder = trackedConnect();
-
-		const emptyNick = once<string>(intruder, "force-login");
-		intruder.emit("login", { nick: "   " });
-		expect(await emptyNick).toBe("Nick can't be empty.");
-
-		const duplicated = once<string>(intruder, "force-login");
-		intruder.emit("login", { nick: " alice " });
-		expect(await duplicated).toBe("This nick is already in chat.");
-
-		intruder.close();
-	});
-
-	test("broadcasts join events and messages", async () => {
-		bob = trackedConnect();
-
-		const bobJoined = once<{ nick: string }>(alice, "ue");
-		const bobStarted = once<{ users: string[] }>(bob, "start");
-		bob.emit("login", { nick: "bob" });
-
-		expect((await bobJoined).nick).toBe("bob");
-		expect((await bobStarted).users).toEqual(["alice", "bob"]);
-
-		const fromBob = sendMessage(bob, "hello");
-		expect((await once<ChatMessage>(alice, "new-msg")).m.text).toBe("hello");
-		const echoed = await fromBob;
-		expect(echoed.f).toBe("bob");
-		expect(echoed.m).toEqual({ text: "hello" });
-		expect(echoed.id).toMatch(/^msg_\d+$/);
-	});
-
-	test("rejects messages from anonymous sockets", async () => {
-		const anonymous = trackedConnect();
-
-		const forced = once<string>(anonymous, "force-login");
-		anonymous.emit("send-msg", { m: { text: "yo" } });
-		expect(await forced).toBe("You need to be logged in to send message.");
-
-		anonymous.close();
-	});
-
-	test("broadcasts typing indicators to everyone but the sender", async () => {
-		let aliceSawTyping = false;
-		alice.on("typing", () => {
-			aliceSawTyping = true;
+	test("rejects an empty nick", async () => {
+		const res = await fetch(BASE_URL + "/login", {
+			method: "POST",
+			headers: { "Content-Type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({ nick: "   " }),
 		});
-
-		const bobSeesTyping = once<{ status: boolean; nick: string }>(bob, "typing");
-		alice.emit("typing", true);
-
-		expect(await bobSeesTyping).toEqual({ status: true, nick: "alice" });
-		await Bun.sleep(250);
-		expect(aliceSawTyping).toBe(false);
+		expect(res.status).toBe(200);
+		// The apostrophe is HTML-escaped; the browser renders it as-is.
+		expect(await res.text()).toContain("Nick can&#39;t be empty.");
 	});
 
-	test("caches only the last CACHE_SIZE messages for newcomers", async () => {
-		// send enough messages to overflow the cache
-		const messages: ChatMessage[] = [];
-		for (let i = 0; i < CACHE_SIZE + 2; i++) {
-			messages.push(await sendMessage(alice, `cached-${i}`));
-		}
+	test("accepts a fresh nick and sets the cookie", async () => {
+		const res = await fetch(BASE_URL + "/login", {
+			method: "POST",
+			headers: { "Content-Type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({ nick: "alice" }),
+		});
+		expect(res.status).toBe(200);
 
-		const latecomer = trackedConnect();
-		const previous = once<{ msgs: ChatMessage[] }>(latecomer, "previous-msg");
-		latecomer.emit("login", { nick: "carol" });
+		const html = await res.text();
+		expect(html).toContain('data-nick="alice"');
+		expect(html).toContain('hx-post="/send"');
 
-		const { msgs } = await previous;
-		expect(msgs.length).toBe(CACHE_SIZE);
-		expect(msgs[msgs.length - 1].id).toBe(messages[messages.length - 1].id);
-		expect(msgs[0].id).toBe(messages[messages.length - CACHE_SIZE].id);
-
-		// wait for carol's leave event so it does not leak into the next test
-		const carolLeft = once<{ nick: string }>(alice, "ul");
-		latecomer.close();
-		expect((await carolLeft).nick).toBe("carol");
+		const setCookie = res.headers.get("set-cookie") ?? "";
+		expect(setCookie).toContain("nick=alice");
+		expect(setCookie).toContain("HttpOnly");
+		expect(setCookie).toContain("SameSite=Lax");
 	});
 
-	test("frees the nick when a user disconnects", async () => {
-		const bobLeft = once<{ nick: string }>(alice, "ul");
-		bob.close();
-		expect((await bobLeft).nick).toBe("bob");
+	test("rejects a nick that is already in chat", async () => {
+		const res = await fetch(BASE_URL + "/login", {
+			method: "POST",
+			headers: { "Content-Type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({ nick: " alice " }),
+		});
+		expect(res.status).toBe(200);
+		expect(await res.text()).toContain("This nick is already in chat.");
+	});
 
-		// the nick can be used again
-		const reborn = trackedConnect();
-		const started = once<{ users: string[] }>(reborn, "start");
-		reborn.emit("login", { nick: "bob" });
-		expect((await started).users).toContain("bob");
-
-		reborn.close();
+	test("root with a cookie shows the chat page", async () => {
+		const res = await fetch(BASE_URL + "/", { headers: { cookie: cookieHeader("alice") } });
+		expect(res.status).toBe(200);
+		const html = await res.text();
+		expect(html).toContain('data-nick="alice"');
+		expect(html).toContain('hx-post="/send"');
 	});
 });
