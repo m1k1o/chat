@@ -1,6 +1,6 @@
 # chat
 
-Simple plug & play real-time TypeScript chat implemented using Socket.io and running on [Bun](https://bun.com).
+Simple plug & play real-time TypeScript chat implemented using htmx forms and a native WebSocket, running on [Bun](https://bun.com).
 
 Where simplicity meets usability:
 
@@ -44,7 +44,8 @@ All of these are optional:
 | Variable | Default | Description |
 | --- | --- | --- |
 | `CACHE_SIZE` | `0` | Number of recent messages stored on the server. |
-| `MAX_HTTP_BUFFER_SIZE_MB` | `1` | Maximum socket.io message size in megabytes. |
+| `MAX_HTTP_BUFFER_SIZE_MB` | `10` | Maximum size of an uploaded file in megabytes. |
+| `TYPING_TIMEOUT_MS` | `5000` | How long a typing indicator stays visible after the last keystroke. |
 | `PORT` | `8090` | Port the server listens on (ignored when a port argument is passed). |
 
 ### Cache
@@ -61,8 +62,7 @@ Requirements: [bun](https://bun.com) >= 1
 
 1. Clone this repository.
 	- `git clone https://github.com/m1k1o/chat .`
-2. Install server dependencies.
-	- `bun install`
+2. No runtime dependencies to install - the server only uses Bun built-ins (htmx is vendored in `html/static/scripts/`).
 3. Run server (default port is `8090`).
 	- `bun start [custom_port]`
 4. Done, visit your chat in browser.

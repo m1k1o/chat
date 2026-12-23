@@ -6,7 +6,7 @@
     "chat",
     "typescript",
     "bun",
-    "socket.io"
+    "htmx"
   ],
   "license": "GPL-3.0",
   "repository": {
@@ -27,12 +27,8 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },
-  "dependencies": {
-    "socket.io": "^4.8.4"
-  },
   "devDependencies": {
     "@types/bun": "^1.5.0",
-    "socket.io-client": "^4.8.4",
     "typescript": "^7.1.2"
   }
 }

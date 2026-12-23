@@ -1,28 +1,18 @@
 # syntax=docker/dockerfile:1
 
 #
-# Install production dependencies
-#
-FROM oven/bun:1-alpine AS build
-
-WORKDIR /usr/src/app
-
-COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile --production
-
-#
-# Runtime image
+# Single-stage image: the server has no runtime dependencies.
 #
 FROM oven/bun:1-alpine
 
 WORKDIR /usr/src/app
 
+# Files up to 10 MB actually pass now (was 1).
 ENV NODE_ENV=production \
-    MAX_HTTP_BUFFER_SIZE_MB=1 \
+    MAX_HTTP_BUFFER_SIZE_MB=10 \
     PORT=80
 
-COPY --from=build /usr/src/app/node_modules ./node_modules
-COPY server.ts LICENSE ./
+COPY server.ts render.ts LICENSE ./
 COPY html ./html
 
 EXPOSE 80
