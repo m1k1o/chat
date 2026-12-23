@@ -353,3 +353,92 @@ describe("websocket", () => {
 		expect(after.envelope.html).not.toContain("bob");
 	});
 });
+
+describe("send text", () => {
+	let bob: ReturnType<typeof wsClient>;
+	let lastId = "";
+
+	function postSend(text: string, cookie: string | null = aliceCookie): Promise<Response> {
+		return fetch(BASE_URL + "/send", {
+			method: "POST",
+			headers: {
+				...(cookie !== null ? { cookie } : {}),
+				"Content-Type": "application/x-www-form-urlencoded",
+			},
+			body: new URLSearchParams({ text }),
+		});
+	}
+
+	function fragmentId(html: string): string {
+		const match = html.match(/data-id="(msg_\d+)"/);
+		if (!match) throw new Error(`No message id in fragment: ${html.slice(0, 200)}`);
+		return match[1];
+	}
+
+	test("sends text and broadcasts it with the same id", async () => {
+		bob = wsClient(await login("bob"));
+		await bob.waitFor("users");
+
+		const res = await postSend("hello");
+		expect(res.status).toBe(200);
+
+		const html = await res.text();
+		expect(html).toContain("hello");
+		lastId = fragmentId(html);
+
+		const msg = await bob.waitFor("msg");
+		expect(msg.envelope.f).toBe("alice");
+		expect(msg.envelope.text).toBe("hello");
+		expect(msg.envelope.id).toBe(lastId);
+		// the WS echo carries the very same fragment the sender got
+		expect(msg.envelope.html).toBe(html);
+	});
+
+	test("rejects blank text without broadcasting or consuming an id", async () => {
+		const bobMark = bob.log.length;
+
+		const res = await postSend("   ");
+		expect(res.status).toBe(400);
+
+		await Bun.sleep(300);
+		expect(bob.log.slice(bobMark).some((e) => e.t === "msg")).toBe(false);
+
+		// the id counter did not advance: the next message keeps the sequence
+		const next = await postSend("world");
+		expect(next.status).toBe(200);
+		const id = fragmentId(await next.text());
+		expect(id).toBe(`msg_${Number(lastId.slice(4)) + 1}`);
+		lastId = id;
+	});
+
+	test("rejects send without a cookie", async () => {
+		const res = await postSend("anon", null);
+		expect(res.status).toBe(401);
+	});
+
+	test("caches only the last CACHE_SIZE messages for newcomers", async () => {
+		const ids: string[] = [];
+		for (let i = 0; i < CACHE_SIZE + 2; i++) {
+			const res = await postSend(`cached-${i}`);
+			expect(res.status).toBe(200);
+			ids.push(fragmentId(await res.text()));
+		}
+
+		const carol = wsClient(await login("carol"));
+		const history = await carol.waitFor("history");
+
+		// the newest CACHE_SIZE messages are there...
+		for (const id of ids.slice(-CACHE_SIZE)) {
+			expect(history.envelope.html).toContain(`data-id="${id}"`);
+		}
+		// ...and the oldest ones fell out of the cache
+		for (const id of ids.slice(0, 2)) {
+			expect(history.envelope.html).not.toContain(`data-id="${id}"`);
+		}
+
+		bob.ws.close();
+		await bob.closed;
+		carol.ws.close();
+		await carol.closed;
+	});
+});

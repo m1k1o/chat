@@ -203,6 +203,45 @@ async function handleLogin(req: Request): Promise<Response> {
 }
 
 //
+// POST /send — htmx form posts the message; the fragment goes back to the
+// sender, everyone else receives it over WebSocket.
+//
+
+async function handleSend(req: Request): Promise<Response> {
+	const nick = getNick(req);
+	if (nick === null || !users.includes(nick)) {
+		return new Response("Unauthorized", { status: 401 });
+	}
+
+	// Multipart file uploads land here in Task 5.
+	const data = await req.formData();
+	const text = typeof data.get("text") === "string" ? (data.get("text") as string).trim() : "";
+	if (text === "") {
+		return new Response("Bad Request", { status: 400 });
+	}
+
+	const message: ChatMessage = {
+		f: nick,
+		m: { text },
+		id: `msg_${messageId++}`,
+	};
+
+	messageCache.push(message);
+	if (messageCache.length > CACHE_SIZE) {
+		messageCache.shift(); // Remove the oldest message
+	}
+
+	const html = renderMessage(message);
+
+	// Everyone gets it over WebSocket; the sender deduplicates by data-id.
+	broadcast({ t: "msg", f: nick, text, id: message.id, html });
+
+	console.log("User %s sent message.", stripTags(nick));
+
+	return new Response(html, { status: 200, headers: HTML_HEADERS });
+}
+
+//
 // HTTP + WebSocket server on a single port
 //
 
@@ -231,6 +270,10 @@ Bun.serve<WsData>({
 
 		if (pathname === "/login" && req.method === "POST") {
 			return handleLogin(req);
+		}
+
+		if (pathname === "/send" && req.method === "POST") {
+			return handleSend(req);
 		}
 
 		// Everything else is static content.
