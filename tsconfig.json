@@ -13,5 +13,5 @@
     "forceConsistentCasingInFileNames": true,
     "types": ["@types/bun"]
   },
-  "include": ["server.ts", "test"]
+  "include": ["*.ts", "test"]
 }
