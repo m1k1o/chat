@@ -161,7 +161,7 @@ async function serveStatic(req: Request): Promise<Response> {
 }
 
 //
-// POST /login — htmx form submits a urlencoded nick
+// POST /login — login form submits a urlencoded nick (full-page navigation)
 //
 
 async function handleLogin(req: Request): Promise<Response> {

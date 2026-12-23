@@ -179,13 +179,16 @@ describe("renderTyping", () => {
 });
 
 describe("renderLoginPage", () => {
-	test("renders the htmx login form with the nick value", () => {
+	test("renders a plain POST login form with the nick value", () => {
 		const out = renderLoginPage({ nick: "n", error: "E" });
-		expect(out).toContain('hx-post="/login"');
+		// Логин — полная навигация, а не htmx-swap: инлайн-скрипты в
+		// swap-контенте выполняются раньше загруженных скриптов.
+		expect(out).toContain('method="post" action="/login"');
+		expect(out).not.toContain("hx-post");
+		expect(out).not.toContain("htmx.min.js");
 		expect(out).toContain('value="n"');
 		expect(out).toContain("E");
 		expect(out).toContain("<title>Chat</title>");
-		expect(out).toContain("htmx.min.js");
 	});
 
 	test("omits the error block without an error", () => {

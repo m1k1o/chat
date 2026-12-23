@@ -298,12 +298,15 @@ export function renderLoginPage(opts: { nick?: string; error?: string }): string
 		HEAD +
 		`<body>\n` +
 		`\t<div class="login">\n` +
-		`\t\t<form hx-post="/login" hx-select="body" hx-target="body" hx-swap="outerHTML">${error}\n` +
+		// Логин — полная навигация (обычная POST-форма), а не htmx-swap: htmx
+		// вставляет скрипты swap-контента через insertBefore, из-за чего инлайн-
+		// скрипт выполняется раньше загруженных emic.js/chat.js и Chat.init()
+		// падает с ReferenceError.
+		`\t\t<form method="post" action="/login">${error}\n` +
 		`\t\t\t<input name="nick" value="${nick}" placeholder="Your nick:">\n` +
 		`\t\t\t<button type="submit">Join</button>\n` +
 		`\t\t</form>\n` +
-		`\t</div>\n\n` +
-		`\t<script type="text/javascript" src="static/scripts/htmx.min.js"></script>\n` +
+		`\t</div>\n` +
 		`</body>\n</html>\n`
 	);
 }

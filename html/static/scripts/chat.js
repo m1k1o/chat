@@ -381,15 +381,20 @@ var Chat = {
 		// Check if is user typing
 		Chat.textarea.addEventListener('input', Chat.update_typing);
 
-		// The htmx form posts a fragment into #msgs itself. Register its id
-		// so the incoming WS broadcast of the same message is skipped, and
-		// style the fragment like insertMessage would.
+		// Форма htmx сама вставляет фрагмент в #msgs (afterbegin). Сервер
+		// ретранслирует то же сообщение по WS всем, включая отправителя, и
+		// WS-конверт может прийти раньше HTTP-ответа — тогда фрагмент уже
+		// в seenIds, а htmx-копию нужно удалить как дубль.
 		document.addEventListener('htmx:afterSwap', function(e){
 			if(e.target && e.target.id === 'msgs'){
 				var li = e.target.firstElementChild;
 				if(li && li.dataset.id){
-					Chat.seenIds.add(li.dataset.id);
-					Chat.postProcess(li);
+					if(Chat.seenIds.has(li.dataset.id)){
+						li.remove(); // WS уже вставил это сообщение
+					} else {
+						Chat.seenIds.add(li.dataset.id);
+						Chat.postProcess(li);
+					}
 				}
 				Chat.scroll();
 			}

@@ -1,6 +1,6 @@
 /**
  * End-to-end tests: boots the real server (Bun.serve) and exercises
- * static files, login over htmx-style POST and (later tasks) the native
+ * static files, login over a plain POST form and (later tasks) the native
  * WebSocket protocol.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -191,7 +191,7 @@ describe("login", () => {
 		const res = await fetch(BASE_URL + "/");
 		expect(res.status).toBe(200);
 		const html = await res.text();
-		expect(html).toContain('hx-post="/login"');
+		expect(html).toContain('method="post" action="/login"');
 		expect(html).not.toContain('hx-post="/send"');
 	});
 
