@@ -128,49 +128,10 @@ var Emic = {
 		"banana": "Banana"
 	},
 
-	replace: function(str){
-		str = ' ' + str;
 
-		str = str.replace(/\*dog\*/g, '<img src="static/images/dog.png" width="128px" height="128px" style="vertical-align:middle;">');
-		str = str.replace(/\*bender\*/g, '<img src="static/images/bender.png" width="128px" height="182px" style="vertical-align:middle;">');
-
-		str = str.replace(/ [O|o]:-?\)+/g, ' *smiling-face-with-halo* ');                             // O:)
-		str = str.replace(/ \>:-?\)+/g, ' *smiling-face-with-horns* ');                               // >:)
-		str = str.replace(/ \>:-?\(+/g, ' *imp* ');                                                   // >:(
-		str = str.replace(/ :-?D+/g, ' *grinning-face* ');                                            // :D
-		str = str.replace(/ =-?D+/g, ' *grinning-face-with-smiling-eyes* ');                          // =D
-		str = str.replace(/ :-?\)+/g, ' *slightly-smiling-face* ');                                   // :)
-		str = str.replace(/☻/g, ' *slightly-smiling-face* ');                                         // ☻
-		str = str.replace(/ =-?\)+/g, ' *smiling-face-with-open-mouth* ');                            // =)
-		str = str.replace(/☺/g, ' *smiling-face-with-open-mouth* ');                                  // ☺
-		str = str.replace(/ :-?\(+/g, ' *slightly-frowning-face* ');                                  // :(
-		str = str.replace(/ :-?\/+/g, ' *confused-face* ');                                           // :/
-		str = str.replace(/ :-?[Ppb]+/g, ' *face-with-stuck-out-tongue* ');                           // :P
-		str = str.replace(/ ;-?[Ppb]+/g, ' *face-with-stuck-out-tongue-and-winking-eye* ');           // ;P
-		str = str.replace(/ =-?[Ppb]+/g, ' *face-with-stuck-out-tongue-and-tightly-closed-eyes* ');   // =P
-		str = str.replace(/ ;-?\)+/g, ' *winking-face* ');                                            // ;)
-		str = str.replace(/ :-?\|+/g, ' *neutral-face* ');                                            // :|
-		str = str.replace(/ :-?O+/g, ' *face-with-open-mouth* ');                                     // :O
-		str = str.replace(/ :-?o+/g, ' *hushed-face* ');                                              // :o
-		str = str.replace(/ :-?\>+/g, ' *smiling-face-with-open-mouth-and-tightly-closed-eyes* ');    // :>
-		str = str.replace(/ 8-?\)+/g, ' *smiling-face-with-sunglasses* ');                            // 8)
-		str = str.replace(/ :-?\*+/g, ' *kissing-face* ');                                            // :*
-		str = str.replace(/ ;-?\*+/g, ' *face-throwing-a-kiss* ');                                    // ;*
-		str = str.replace(/ <3+/g, ' *heavy-black-heart* ');                                          // <3
-		str = str.replace(/♥/g, ' *heavy-black-heart* ');                                             // ♥
-		str = str.replace(/ \^_\^/g, ' *smiling-face-with-smiling-eyes* ');                           // ^_^
-		str = str.replace(/ -_-/g, ' *expressionless-face* ');                                        // -_-
-		str = str.replace(/ -\.-/g, ' *pensive-face* ');                                              // -.-
-		str = str.replace(/ \.[-_]\./g, ' *unamused-face* ');                                         // .-.
-		str = str.replace(/ :-?c+/g, ' *weary-cat-face* ');                                           // :c
-		str = str.replace(/ c-?:/g, ' *smiling-cat-face-with-open-mouth* ');                          // c:
-		str = str.replace(/ :-?3+/g, ' *grinning-cat-face-with-smiling-eyes* ');                      // :3
-		str = str.replace(/ [Hh]mm[m]+/g, ' *thinking-face* ');                                       // Hmmm
-
-		str = str.replace(/\*([a-z0-9-]+)\*/g, '<img src="static/emic/$1.png" width="28px" height="28px" style="vertical-align:middle;">');
-
-		return str;
-	},
+	// NOTE: the emic replacement itself lives on the server now
+	// (render.ts replaceEmic). Keep the `db` list in sync with EMIC_SLUGS
+	// there when adding new emojis.
 
 	init: function(){
 		for(var slug in Emic.db){

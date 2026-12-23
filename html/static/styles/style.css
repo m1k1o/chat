@@ -338,3 +338,31 @@ a {
 #users li:last-child:after {
 	content: "";
 }
+.login {
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	text-align: center;
+}
+
+.login input {
+	width: 220px;
+	padding: 8px 10px;
+	margin: 6px 0;
+	border: 1px solid #ccc;
+	border-radius: 4px;
+}
+
+.login button {
+	padding: 8px 18px;
+	margin: 6px 0;
+	border: none;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.login-error {
+	color: #c0392b;
+	margin: 0 0 8px 0;
+}

@@ -1,21 +1,24 @@
 var Chat = {
-	socket: null,
+	ws: null,
+	nick: null,
 
-	loading: document.getElementById("loading"),
 	chat_box: document.getElementById("chat-box"),
 	msgs_list: document.getElementById("msgs"),
 	typing_list: document.getElementById("typing"),
 	users: document.getElementById("users"),
 	textarea: document.getElementById("form_input"),
-	send_btn: document.getElementById("send"),
 
 	is_focused: false,
 	is_online: false,
 	is_typing: false,
-	last_sent_nick: null,
+	last_nick: null,
+
+	seenIds: new Set(),
 
 	original_title: document.title,
 	new_title: "New messages...",
+
+	reconnect_delay: 1000,
 
 	scroll: function(){
 		setTimeout(function(){
@@ -118,7 +121,6 @@ var Chat = {
 			// Create new notification
 			Chat.notif.active = new Notification(from, {
 				icon: 'static/images/favicon-blue.png',
-				//timeout: 10,
 				body: message,
 			});
 
@@ -143,302 +145,200 @@ var Chat = {
 		}
 	},
 
-	send_msg: function(text){
-		Chat.socket.emit("send-msg", {
-			m: text
-		});
-	},
-
-	send_event: function(){
-		var value = Chat.textarea.value.trim();
-		if(value == "") return;
-
-		console.log("Send message.");
-
-		Chat.send_msg({text: value});
-
-		Chat.textarea.value = '';
-		Chat.typing.update();
-		Chat.textarea.focus();
-	},
-
-	typing: {
-		objects: {},
-
-		create: function(nick){
-			var li = document.createElement('li');
-
-			var prefix = document.createElement('span');
-			prefix.className = 'prefix';
-			prefix.innerText = nick;
-			li.appendChild(prefix);
-
-			var msg = document.createElement('div');
-			msg.className = 'message';
-
-			var body = document.createElement('span');
-			body.className = 'body writing'
-			body.innerHTML = '<span class="one">&bull;</span><span class="two">&bull;</span><span class="three">&bull;</span>';
-			msg.appendChild(body);
-
-			li.appendChild(msg);
-
-			Chat.typing_list.appendChild(li);
-
-			Chat.typing.objects[nick] = li;
-
-			// Scroll to new message
-			Chat.scroll();
-		},
-
-		remove: function(nick){
-			if(Chat.typing.objects.hasOwnProperty(nick)){
-				var element = Chat.typing.objects[nick];
-				element.parentNode.removeChild(element);
-				delete Chat.typing.objects[nick];
-			}
-		},
-
-		event: function(r){
-			if(r.status){
-				Chat.typing.create(r.nick);
-			} else {
-				Chat.typing.remove(r.nick);
-			}
-		},
-
-		update: function(){
-			if(Chat.is_typing && Chat.textarea.value === ""){
-				Chat.socket.emit("typing", Chat.is_typing = false);
-			}
-
-			if(!Chat.is_typing && Chat.textarea.value !== ""){
-				Chat.socket.emit("typing", Chat.is_typing = true);
-			}
-		}
-	},
-
-	new_msg: function(r){
-		console.log("New message.");
-		const fromSelf = sessionStorage.nick == r.f;
-
-		// Notify user
-		Chat.notif.create(r.f, r.m);
-
-		var li = document.createElement('div');
-		li.id = r.id;
-
-		var prefix = document.createElement('span');
-		prefix.className = 'prefix';
-		prefix.innerText = r.f;
-		li.appendChild(prefix);
-
-		if(Chat.last_sent_nick === r.f){
-			prefix.style.display = "none";
-			li.prefix = prefix;
-		} else {
-			Chat.last_sent_nick = r.f;
-		}
-
-		var msg = document.createElement('div');
-		msg.className = 'message';
-
-		var body = document.createElement('span');
-		body.className = 'body' + (fromSelf ? ' out' : ' in');
-		Chat.append_msg(body, r.m);
-
-		msg.appendChild(body);
-
-		li.appendChild(msg);
-
-		var c = document.createElement('li');
-		c.appendChild(li);
-		if (fromSelf){
-			c.classList.add('message-from-self');
-		}
-
-		// Prepend because flex-direction: column-reverse
-		Chat.msgs_list.prepend(c);
-
-		// Scroll to new message
-		Chat.scroll();
-	},
-
-	append_msg: function(el, msg){
-		if(!msg) return;
-
-		// If is object
-		if(typeof msg.text !== 'undefined'){
-			// Escape HTML
-			el.innerText = msg.text;
-			var text = el.innerHTML;
-
-			// Parse urls
-			text = text.replace(/(https?:\/\/[^\s]+)/g, function(url, a, b){
-				var link = document.createElement('a');
-				link.target = "_blank";
-
-				// Un-escape
-				link.innerHTML = url;
-				url = link.innerText;
-				link.href = url;
-
-				// If link is image
-				if(url.match(/.(png|jpe?g|gifv?)([?#].*)?$/g)){
-					var img = document.createElement('img');
-					img.style = 'max-width:100%;';
-					img.src = url;
-
-					link.innerText = "";
-					link.appendChild(img);
-				}
-
-				return link.outerHTML;
-			});
-
-			if(typeof Emic !== 'undefined'){
-				text = Emic.replace(text);
-			}
-
-			el.innerHTML = text;
-		}
-
-		if(typeof msg.type !== 'undefined'){
-			// Image
-			if(msg.type.match(/image.*/)){
-				var img = document.createElement('img');
-				img.style = 'max-width:100%;';
-				img.src = msg.url;
-				el.appendChild(img);
-				return;
-			}
-
-			// Audio / Video
-			if(m = msg.type.match(/(audio|video).*/)){
-				var audio = document.createElement(m[1]);
-				audio.controls = 'controls';
-
-				var source = document.createElement("source");
-				source.src = msg.url;
-				source.type = msg.type;
-				audio.appendChild(source);
-
-				el.appendChild(audio);
-				return;
-			}
-
-			// Default
-			var link = document.createElement('a');
-			link.href = msg.url;
-			link.download = msg.name;
-			link.innerText = msg.name;
-			el.appendChild(link);
-		}
-	},
-
-	force_login: function(fail){
-		if(typeof fail !== "undefined"){
-			alert(fail);
-		}
-
-		var nick = prompt("Your nick:", sessionStorage.nick || localStorage.nick || "").trim();
-		if(typeof nick !== "undefined" && nick){
-			sessionStorage.nick = localStorage.nick = nick;
-			Chat.socket.emit("login", {
-				nick: nick
-			});
-		}
-	},
-
-	reload: function(){
-		if(typeof sessionStorage.nick !== "undefined" && sessionStorage.nick){
-			Chat.socket.emit("login", {
-				nick: sessionStorage.nick
-			});
-		}
-	},
-
-	user: {
-		objects: {},
-
-		// Load all users
-		start: function(r){
-			Chat.users.innerText = '';
-
-			for(var user in r.users){
-				var nick = document.createElement('li');
-				nick.innerText = r.users[user];
-				Chat.users.appendChild(nick);
-				Chat.user.objects[r.users[user]] = nick;
-			}
-		},
-
-		previous_messages: function(data){
-			console.log(`msgs: ${data}`)
-
-			data.msgs.forEach(element => {
-				Chat.new_msg(element)
-			});
-		},
-
-		// User joined room
-		enter: function(r){
-			console.log("User " + r.nick + " joined.");
-
-			var nick = document.createElement('li');
-			nick.innerText = r.nick;
-			Chat.users.appendChild(nick);
-			Chat.user.objects[r.nick] = nick;
-		},
-
-		// User left room
-		leave: function(r){
-			console.log("User " + r.nick + " left.");
-
-			// Is not typing
-			Chat.typing.remove(r.nick);
-
-			// Remove user
-			if(Chat.user.objects.hasOwnProperty(r.nick)){
-				var element = Chat.user.objects[r.nick];
-				element.parentNode.removeChild(element);
-				delete Chat.user.objects[r.nick];
-			}
-		}
-	},
-
 	connect: function(){
 		// Set green favicon
 		Chat.notif.favicon('green');
 		Chat.is_online = true;
 
 		document.getElementById('offline').style.display = "none";
-		Chat.msgs_list.innerText = '';
-		Chat.typing_list.innerText = '';
-		Chat.users.innerText = '';
-		Chat.last_sent_nick = '';
 
-		// force user to login
-		Chat.force_login();
+		var proto = (location.protocol === "https:" ? "wss://" : "ws://");
+		Chat.ws = new WebSocket(proto + location.host + "/ws");
+
+		Chat.ws.onopen = function(){
+			// Connection restored — reset backoff
+			Chat.reconnect_delay = 1000;
+			Chat.is_online = true;
+
+			Chat.msgs_list.innerText = '';
+			Chat.typing_list.innerText = '';
+			Chat.users.innerText = '';
+			Chat.seenIds.clear();
+			Chat.last_nick = null;
+
+			document.getElementById('offline').style.display = "none";
+			Chat.notif.favicon('green');
+		};
+
+		Chat.ws.onclose = function(e){
+			Chat.is_online = false;
+
+			// No valid session — back to the login page
+			if(e.code === 4401){
+				location.replace(location.pathname);
+				return;
+			}
+
+			document.getElementById('offline').style.display = "block";
+			Chat.notif.favicon('red');
+
+			// Reconnect with exponential backoff (1s, 2s, 4s, ... up to 15s)
+			setTimeout(Chat.connect, Chat.reconnect_delay);
+			Chat.reconnect_delay = Math.min(Chat.reconnect_delay * 2, 15000);
+		};
+
+		Chat.ws.onmessage = function(e){
+			var r = JSON.parse(e.data);
+
+			switch(r.t){
+				case "users":
+					Chat.users.innerHTML = r.html;
+					break;
+
+				case "history":
+					Chat.insertMessage(r.html);
+					break;
+
+				case "msg":
+					Chat.insertMessage(r.html);
+					if(r.f !== Chat.nick){
+						Chat.notif.create(r.f, {text: r.text});
+					}
+					break;
+
+				case "typing":
+					Chat.typing_list.innerHTML = r.html;
+					break;
+			}
+		};
 	},
 
-	disconnect: function(){
-		// Set green favicon
-		Chat.notif.favicon('red');
-		Chat.is_online = false;
+	// Insert one <li> fragment from the server, deduplicating by data-id
+	insertMessage: function(html){
+		var template = document.createElement('template');
+		template.innerHTML = html;
+		var li = template.content.firstElementChild;
+		if(!li){
+			return;
+		}
 
-		document.getElementById('offline').style.display = "block";
-		Chat.msgs_list.innerText = '';
-		Chat.typing_list.innerText = '';
-		Chat.users.innerText = '';
+		var id = li.dataset.id;
+		if(typeof id !== "undefined"){
+			if(Chat.seenIds.has(id)){
+				return;
+			}
+			Chat.seenIds.add(id);
+		}
+
+		Chat.msgs_list.insertAdjacentHTML("afterbegin", html);
+		Chat.postProcess(li);
+		Chat.scroll();
 	},
 
-	init: function(socket){
-		// Set green favicon
-		Chat.notif.favicon('red');
+	// Post-process an inserted message: own style + hide prefix for
+	// consecutive messages from the same author (like new_msg did)
+	postProcess: function(li){
+		var f = li.dataset.f;
+		var prefix = li.querySelector(".prefix");
+		var body = li.querySelector(".body");
 
-		// Connect to socket.io
-		Chat.socket = socket || io();
+		if(f === Chat.nick){
+			li.classList.add("message-from-self");
+			if(body){
+				body.classList.remove("in");
+				body.classList.add("out");
+			}
+		}
+
+		if(!prefix){
+			return;
+		}
+
+		if(f === Chat.last_nick){
+			prefix.style.display = "none";
+		} else {
+			Chat.last_nick = f;
+		}
+	},
+
+	// Called from hx-on::after-request on successful htmx send
+	onSent: function(){
+		Chat.textarea.value = '';
+		Chat.textarea.focus();
+
+		if(Chat.is_typing){
+			Chat.is_typing = false;
+			Chat.ws.send(JSON.stringify({t: "typing", status: false}));
+		}
+
+		Chat.scroll();
+	},
+
+	update_typing: function(){
+		var value = Chat.textarea.value.trim();
+
+		if(Chat.is_typing && value === ""){
+			Chat.is_typing = false;
+			Chat.ws.send(JSON.stringify({t: "typing", status: false}));
+		}
+
+		if(!Chat.is_typing && value !== "" && Chat.is_online){
+			Chat.is_typing = true;
+			Chat.ws.send(JSON.stringify({t: "typing", status: true}));
+		}
+	},
+
+	// Drag&drop files to /send
+	setup_dragdrop: function(){
+		var dropZone = document.getElementsByTagName("body")[0];
+
+		// Optional. Show the copy icon when dragging over. Seems to only work for chrome.
+		dropZone.addEventListener('dragover', function(e){
+			e.stopPropagation();
+			e.preventDefault();
+
+			e.dataTransfer.dropEffect = 'copy';
+		});
+
+		// Get file data on drop
+		dropZone.addEventListener('drop', function(e){
+			e.stopPropagation();
+			e.preventDefault();
+
+			var files = e.dataTransfer.files; // Array of all files
+			for(var i = 0;i < files.length;i++){
+				var file = files[i];
+
+				// Max 10 MB
+				if(file.size > 10485760){
+					alert("Max size of file is 10MB");
+					return;
+				}
+
+				var fd = new FormData();
+				fd.append("file", file);
+
+				(function(file){
+					fetch("/send", {
+						method: "POST",
+						body: fd
+					}).then(function(res){
+						if(res.status === 413){
+							alert("File is too large");
+							return;
+						}
+						return res.text().then(function(html){
+							Chat.insertMessage(html);
+						});
+					});
+				})(file);
+			}
+		});
+	},
+
+	init: function(){
+		Chat.nick = document.body.dataset.nick;
+		Chat.original_title = document.title;
 
 		// Create beep object
 		Chat.notif.beep = Chat.notif.beep_create();
@@ -470,83 +370,33 @@ var Chat = {
 			Chat.is_focused = false;
 		});
 
-		// On click send message
-		Chat.send_btn.onclick = Chat.send_event;
-
-		// On enter send message
-		Chat.textarea.onkeydown = function(e){
-			var key = e.keyCode || window.event.keyCode;
-
-			// If the user has pressed enter
-			if(key === 13){
-				Chat.send_event();
-				return false;
+		// Enter (without Shift) submits the form
+		Chat.textarea.addEventListener('keydown', function(e){
+			if(e.key === 'Enter' && !e.shiftKey){
+				e.preventDefault();
+				this.form.requestSubmit();
 			}
-
-			return true;
-		};
+		});
 
 		// Check if is user typing
-		Chat.textarea.onkeyup = Chat.typing.update;
+		Chat.textarea.addEventListener('input', Chat.update_typing);
 
-		// On socket events
-		Chat.socket.on("connect", Chat.connect);
-		Chat.socket.on("disconnect", Chat.disconnect);
-
-		Chat.socket.on("force-login", Chat.force_login);
-		Chat.socket.on("typing", Chat.typing.event);
-		Chat.socket.on("new-msg", Chat.new_msg);
-
-		Chat.socket.on("previous-msg", Chat.user.previous_messages)
-		Chat.socket.on("start", Chat.user.start);
-		Chat.socket.on("ue", Chat.user.enter);
-		Chat.socket.on("ul", Chat.user.leave);
-
-		var dropZone = document.getElementsByTagName("body")[0];
-
-		// Optional. Show the copy icon when dragging over. Seems to only work for chrome.
-		dropZone.addEventListener('dragover', function(e){
-			e.stopPropagation();
-			e.preventDefault();
-
-			e.dataTransfer.dropEffect = 'copy';
-		});
-
-		// Get file data on drop
-		dropZone.addEventListener('drop', function(e){
-			e.stopPropagation();
-			e.preventDefault();
-
-			var files = e.dataTransfer.files; // Array of all files
-			for(var i = 0;i < files.length;i++){
-				var file = files[i];
-
-				// Max 10 MB
-				if(file.size > 10485760){
-					alert("Max size of file is 10MB");
-					return;
+		// The htmx form posts a fragment into #msgs itself. Register its id
+		// so the incoming WS broadcast of the same message is skipped, and
+		// style the fragment like insertMessage would.
+		document.addEventListener('htmx:afterSwap', function(e){
+			if(e.target && e.target.id === 'msgs'){
+				var li = e.target.firstElementChild;
+				if(li && li.dataset.id){
+					Chat.seenIds.add(li.dataset.id);
+					Chat.postProcess(li);
 				}
-
-				var reader = new FileReader();
-				reader.onload = (function(file){
-					return function(e){
-						Chat.send_msg({
-							type: file.type,
-							name: file.name,
-							url: e.target.result
-						});
-					};
-				})(file);
-				reader.readAsDataURL(file);
+				Chat.scroll();
 			}
 		});
 
-		// close socket upon refresh or tab close, free the username
-		window.addEventListener("beforeunload", () => {
-			if(!Chat.is_online){
-				return;
-			}
-			Chat.socket.disconnect();
-		});
+		Chat.setup_dragdrop();
+
+		Chat.connect();
 	}
 };
