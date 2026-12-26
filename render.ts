@@ -275,8 +275,13 @@ export function renderChatPage(nick: string): string {
 		`\t\t\t<form hx-post="/send" hx-target="#msgs" hx-swap="afterbegin" hx-on::after-request="if(event.detail.successful)Chat.onSent()">\n` +
 		`\t\t\t\t<textarea id="form_input" name="text" class="form-control" placeholder="Type something ..." rows="1"></textarea>\n` +
 		`\t\t\t\t<button type="submit" id="send">Send</button>\n` +
+		// #users держим внутри формы на одной строке с #send, как в исходном
+		// index.html: #emic_btn позиционируется абсолютно относительно .chat-form
+		// (bottom: 40px), поэтому высота формы должна совпадать с оригинальной
+		// (строка textarea + строка send/users). Отдельная строка под формой
+		// добавляла ~20px и съезжала кнопку и панель смайликов.
+		`\t\t\t\t<ul id="users"></ul>\n` +
 		`\t\t\t</form>\n` +
-		`\t\t\t<ul id="users"></ul>\n` +
 		`\t\t</div>\n` +
 		`\t</div>\n\n` +
 		`\t<script type="text/javascript" src="static/scripts/htmx.min.js"></script>\n` +
