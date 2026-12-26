@@ -275,6 +275,11 @@ export function renderChatPage(nick: string): string {
 		`\t\t\t<form hx-post="/send" hx-target="#msgs" hx-swap="afterbegin" hx-on::after-request="if(event.detail.successful)Chat.onSent()">\n` +
 		`\t\t\t\t<textarea id="form_input" name="text" class="form-control" placeholder="Type something ..." rows="1"></textarea>\n` +
 		`\t\t\t\t<button type="submit" id="send">Send</button>\n` +
+		// Кнопка File: открывает скрытый file-инпут и отправляет выбранные
+		// файлы тем же путём /send, что и drag&drop (см. Chat.sendFile в
+		// chat.js). У инпута нет name — в текстовую форму он не попадает.
+		`\t\t\t\t<button type="button" id="file_btn" title="Send a file">File</button>\n` +
+		`\t\t\t\t<input type="file" id="file_input" multiple style="display:none;">\n` +
 		// #users держим внутри формы на одной строке с #send, как в исходном
 		// index.html: #emic_btn позиционируется абсолютно относительно .chat-form
 		// (bottom: 40px), поэтому высота формы должна совпадать с оригинальной

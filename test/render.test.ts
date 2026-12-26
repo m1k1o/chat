@@ -217,6 +217,16 @@ describe("renderChatPage", () => {
 		expect(page).toContain('name="text"');
 	});
 
+	test("has a File button next to the send button", () => {
+		expect(page).toMatch(/<button type="button" id="file_btn"[^>]*>File<\/button>/);
+	});
+
+	test("has a hidden file input for the File button", () => {
+		// multiple — выбор нескольких файлов; без name — инпут не участвует
+		// в urlencoded-отправке текстовой формы.
+		expect(page).toMatch(/<input type="file" id="file_input" multiple[^>]*style="display:none;"/);
+	});
+
 	test("loads htmx, emic and chat scripts", () => {
 		expect(page).toContain("htmx.min.js");
 		expect(page).toContain("emic.js");

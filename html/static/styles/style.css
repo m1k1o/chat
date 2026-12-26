@@ -301,7 +301,8 @@ a {
 	box-shadow: none;
 }
 
-#send{
+#send,
+#file_btn{
 	background: none;
 	color: white;
 	text-transform: uppercase;

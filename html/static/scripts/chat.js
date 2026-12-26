@@ -288,6 +288,33 @@ var Chat = {
 		}
 	},
 
+	// Отправка одного файла на /send — общий путь для drag&drop и кнопки
+	// File. Фрагмент <li> из ответа вставляется через insertMessage, где
+	// уже есть дедупликация по data-id против WS-эха.
+	sendFile: function(file){
+		// Max 10 MB
+		if(file.size > 10485760){
+			alert("Max size of file is 10MB");
+			return;
+		}
+
+		var fd = new FormData();
+		fd.append("file", file);
+
+		fetch("/send", {
+			method: "POST",
+			body: fd
+		}).then(function(res){
+			if(res.status === 413){
+				alert("File is too large");
+				return;
+			}
+			return res.text().then(function(html){
+				Chat.insertMessage(html);
+			});
+		});
+	},
+
 	// Drag&drop files to /send
 	setup_dragdrop: function(){
 		var dropZone = document.getElementsByTagName("body")[0];
@@ -307,31 +334,7 @@ var Chat = {
 
 			var files = e.dataTransfer.files; // Array of all files
 			for(var i = 0;i < files.length;i++){
-				var file = files[i];
-
-				// Max 10 MB
-				if(file.size > 10485760){
-					alert("Max size of file is 10MB");
-					return;
-				}
-
-				var fd = new FormData();
-				fd.append("file", file);
-
-				(function(file){
-					fetch("/send", {
-						method: "POST",
-						body: fd
-					}).then(function(res){
-						if(res.status === 413){
-							alert("File is too large");
-							return;
-						}
-						return res.text().then(function(html){
-							Chat.insertMessage(html);
-						});
-					});
-				})(file);
+				Chat.sendFile(files[i]);
 			}
 		});
 	},
@@ -398,6 +401,25 @@ var Chat = {
 				}
 				Chat.scroll();
 			}
+		});
+
+		// Кнопка File: открыть системный выбор файлов и отправить выбранные
+		// тем же sendFile, что и drag&drop. multiple позволяет выбрать
+		// несколько файлов сразу.
+		var file_btn = document.getElementById("file_btn");
+		var file_input = document.getElementById("file_input");
+
+		file_btn.addEventListener('click', function(){
+			file_input.click();
+		});
+
+		file_input.addEventListener('change', function(){
+			for(var i = 0;i < this.files.length;i++){
+				Chat.sendFile(this.files[i]);
+			}
+			// Сбросить значение, чтобы повторный выбор того же файла
+			// снова вызвал change.
+			this.value = "";
 		});
 
 		Chat.setup_dragdrop();
