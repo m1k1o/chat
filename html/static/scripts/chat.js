@@ -213,25 +213,43 @@ var Chat = {
 		};
 	},
 
-	// Insert one <li> fragment from the server, deduplicating by data-id
+	// Вставляет фрагмент(ы) <li> от сервера, дедуплицируя по data-id.
+	//
+	// #msgs — flex column-reverse: первый DOM-элемент рисуется ВНИЗУ. Поэтому
+	// каждый узел добавляется через prepend (insertBefore перед firstChild):
+	//
+	//   • одиночное сообщение → становится первым ребёнком → оказывается внизу;
+	//   • история приходит блоком [старые…новые] (сервер отдаёт кэш по порядку).
+	//     Если вставить блок как есть, column-reverse отрисует его наоборот
+	//     (старые внизу). Преpending каждого узла по очереди разворачивает DOM
+	//     в [новые…старые]: newest = первый ребёнок = низ, oldest = последний =
+	//     верх. Итог: старые сверху, новые снизу.
+	//
+	// Узлы переносятся из <template> (insertBefore двигает живой узел), а не
+	// перепарсиваются через insertAdjacentHTML — иначе postProcess работал бы
+	// над отсоединённой копией и стилизация (message-from-self, скрытие
+	// префикса) не применялась бы.
 	insertMessage: function(html){
 		var template = document.createElement('template');
 		template.innerHTML = html;
-		var li = template.content.firstElementChild;
-		if(!li){
+		var nodes = Array.prototype.slice.call(template.content.children);
+		if(nodes.length === 0){
 			return;
 		}
 
-		var id = li.dataset.id;
-		if(typeof id !== "undefined"){
-			if(Chat.seenIds.has(id)){
-				return;
+		for(var i = 0; i < nodes.length; i++){
+			var li = nodes[i];
+			var id = li.dataset.id;
+			if(typeof id !== "undefined"){
+				if(Chat.seenIds.has(id)){
+					continue; // уже вставлено (гонка WS-эха и htmx-swap)
+				}
+				Chat.seenIds.add(id);
 			}
-			Chat.seenIds.add(id);
+			Chat.msgs_list.insertBefore(li, Chat.msgs_list.firstChild);
+			Chat.postProcess(li);
 		}
 
-		Chat.msgs_list.insertAdjacentHTML("afterbegin", html);
-		Chat.postProcess(li);
 		Chat.scroll();
 	},
 
