@@ -194,10 +194,11 @@ async function handleLogin(req: Request): Promise<Response> {
 		broadcastUsers();
 	}
 
-	return new Response(renderChatPage(nick), {
-		status: 200,
+	// Success: hand over the session cookie and send the browser to /chat.
+	return new Response(null, {
+		status: 302,
 		headers: {
-			...HTML_HEADERS,
+			Location: "/chat",
 			"Set-Cookie": `nick=${encodeURIComponent(nick)}; Path=/; HttpOnly; SameSite=Lax`,
 		},
 	});
@@ -284,17 +285,39 @@ Bun.serve<WsData>({
 			return new Response("Bad Request", { status: 400 });
 		}
 
-		// Pages: the login form or the chat, depending on the cookie.
-		if (pathname === "/" && req.method === "GET") {
+		// A nick counts as authorized only when its cookie matches a live
+		// session record. Requiring the live record (not just the cookie) keeps
+		// a stale cookie — e.g. after a server restart, when `users` is empty —
+		// from bouncing /chat -> WS 4401 -> /chat in a loop.
+		const authorized = (): boolean => {
 			const nick = getNick(req);
-			return new Response(nick !== null ? renderChatPage(nick) : renderLoginPage({}), {
-				status: 200,
-				headers: HTML_HEADERS,
-			});
+			return nick !== null && users.includes(nick);
+		};
+
+		const redirect = (to: string): Response =>
+			new Response(null, { status: 302, headers: { Location: to } });
+
+		// GET / — entry point: authorized visitors go to /chat, others to /login.
+		if (pathname === "/" && req.method === "GET") {
+			return redirect(authorized() ? "/chat" : "/login");
 		}
 
+		// GET /login — the login form; authorized visitors skip it.
+		if (pathname === "/login" && req.method === "GET") {
+			if (authorized()) return redirect("/chat");
+			return new Response(renderLoginPage({}), { status: 200, headers: HTML_HEADERS });
+		}
+
+		// POST /login — process the form; success redirects to /chat.
 		if (pathname === "/login" && req.method === "POST") {
 			return handleLogin(req);
+		}
+
+		// GET /chat — the chat page; anonymous visitors go to /login.
+		if (pathname === "/chat" && req.method === "GET") {
+			const nick = getNick(req);
+			if (nick === null || !users.includes(nick)) return redirect("/login");
+			return new Response(renderChatPage(nick), { status: 200, headers: HTML_HEADERS });
 		}
 
 		if (pathname === "/send" && req.method === "POST") {

@@ -50,6 +50,9 @@ function postLogin(nick: string): Promise<Response> {
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
 		body: new URLSearchParams({ nick }),
+		// Success is a 302 to /chat; "manual" keeps the redirect response (with
+		// its Set-Cookie) instead of following it and losing the cookie.
+		redirect: "manual",
 	});
 }
 
@@ -141,7 +144,8 @@ afterAll(async () => {
 });
 
 describe("static files", () => {
-	test("serves the chat page on root", async () => {
+	test("serves the app HTML at the entry point", async () => {
+		// Root now redirects (302) to /login; following it lands on the app HTML.
 		const res = await fetch(BASE_URL + "/");
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-type")).toContain("text/html");
@@ -187,8 +191,14 @@ describe("static files", () => {
 let aliceCookie = "";
 
 describe("login", () => {
-	test("anonymous root shows only the login form", async () => {
-		const res = await fetch(BASE_URL + "/");
+	test("anonymous root redirects to /login", async () => {
+		const res = await fetch(BASE_URL + "/", { redirect: "manual" });
+		expect(res.status).toBe(302);
+		expect(res.headers.get("location")).toBe("/login");
+	});
+
+	test("GET /login serves the login form", async () => {
+		const res = await fetch(BASE_URL + "/login");
 		expect(res.status).toBe(200);
 		const html = await res.text();
 		expect(html).toContain('method="post" action="/login"');
@@ -206,17 +216,10 @@ describe("login", () => {
 		expect(await res.text()).toContain("Nick can&#39;t be empty.");
 	});
 
-	test("accepts a fresh nick and sets the cookie", async () => {
-		const res = await fetch(BASE_URL + "/login", {
-			method: "POST",
-			headers: { "Content-Type": "application/x-www-form-urlencoded" },
-			body: new URLSearchParams({ nick: "alice" }),
-		});
-		expect(res.status).toBe(200);
-
-		const html = await res.text();
-		expect(html).toContain('data-nick="alice"');
-		expect(html).toContain('hx-post="/send"');
+	test("accepts a fresh nick, sets the cookie and redirects to /chat", async () => {
+		const res = await postLogin("alice");
+		expect(res.status).toBe(302);
+		expect(res.headers.get("location")).toBe("/chat");
 
 		const setCookie = res.headers.get("set-cookie") ?? "";
 		expect(setCookie).toContain("nick=alice");
@@ -226,12 +229,36 @@ describe("login", () => {
 		aliceCookie = setCookie.split(";")[0];
 	});
 
-	test("root with a cookie shows the chat page", async () => {
-		const res = await fetch(BASE_URL + "/", { headers: { cookie: aliceCookie } });
+	test("root with a cookie redirects to /chat", async () => {
+		const res = await fetch(BASE_URL + "/", {
+			headers: { cookie: aliceCookie },
+			redirect: "manual",
+		});
+		expect(res.status).toBe(302);
+		expect(res.headers.get("location")).toBe("/chat");
+	});
+
+	test("GET /chat with a cookie serves the chat page", async () => {
+		const res = await fetch(BASE_URL + "/chat", { headers: { cookie: aliceCookie } });
 		expect(res.status).toBe(200);
 		const html = await res.text();
 		expect(html).toContain('data-nick="alice"');
 		expect(html).toContain('hx-post="/send"');
+	});
+
+	test("GET /chat anonymous redirects to /login", async () => {
+		const res = await fetch(BASE_URL + "/chat", { redirect: "manual" });
+		expect(res.status).toBe(302);
+		expect(res.headers.get("location")).toBe("/login");
+	});
+
+	test("GET /login with a cookie redirects to /chat", async () => {
+		const res = await fetch(BASE_URL + "/login", {
+			headers: { cookie: aliceCookie },
+			redirect: "manual",
+		});
+		expect(res.status).toBe(302);
+		expect(res.headers.get("location")).toBe("/chat");
 	});
 });
 
@@ -281,9 +308,10 @@ describe("websocket", () => {
 		const left = await alice.waitFor("users", joined.index + 1);
 		expect(left.envelope.html).not.toContain("bob");
 
-		// the nick is free again: re-login succeeds
+		// the nick is free again: re-login succeeds (302 to /chat + cookie)
 		const res = await postLogin("bob");
-		expect(res.status).toBe(200);
+		expect(res.status).toBe(302);
+		expect(res.headers.get("location")).toBe("/chat");
 		expect(res.headers.get("set-cookie")).toContain("nick=bob");
 	});
 
