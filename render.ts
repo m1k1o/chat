@@ -257,6 +257,11 @@ const HEAD =
 	`\t<link href="static/styles/style.css" rel="stylesheet" type="text/css">\n` +
 	`\t<link href="static/styles/dark.css" rel="stylesheet" type="text/css">\n</head>\n`;
 
+// Falling snow (https://www.kirupa.com/html5/the_falling_snow_effect.htm),
+// self-hosted in html/static/scripts/falling-snow.js; data-* attributes configure it.
+const SNOW_SCRIPT =
+	`\t<script src="static/scripts/falling-snow.js" data-count="60" data-button="true" defer></script>\n`;
+
 export function renderChatPage(nick: string): string {
 	return (
 		HEAD +
@@ -293,6 +298,7 @@ export function renderChatPage(nick: string): string {
 		`\t<script type="text/javascript" src="static/scripts/emic.js"></script>\n` +
 		`\t<script type="text/javascript" src="static/scripts/chat.js"></script>\n` +
 		`\t<script type="text/javascript">\n\t\tEmic.init();\n\t\tChat.init();\n\t</script>\n` +
+		SNOW_SCRIPT +
 		`</body>\n</html>\n`
 	);
 }
@@ -317,6 +323,7 @@ export function renderLoginPage(opts: { nick?: string; error?: string }): string
 		`\t\t\t<button type="submit">Join</button>\n` +
 		`\t\t</form>\n` +
 		`\t</div>\n` +
+		SNOW_SCRIPT +
 		`</body>\n</html>\n`
 	);
 }
